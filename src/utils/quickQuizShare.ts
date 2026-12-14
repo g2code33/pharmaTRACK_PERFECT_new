@@ -304,28 +304,96 @@ const cleanText = (value: string | undefined): string | undefined => {
   return cleaned || undefined;
 };
 
+// Mirrors the Worker's own field caps (cloudflare/worker/src/index.ts,
+// sanitizedQuickQuizPayload). The Worker throws a permanent, non-retryable
+// 413/400 the instant a single field is over its cap or an MCQ ends up with
+// too few options — which used to reject the *entire* topic upload over one
+// long clinical vignette or a model answer with no short form, even though
+// the topic was nowhere near the question-count/body-size ceiling. Matching
+// those caps here, with a little headroom, means a real exam question bank
+// (long case studies, detailed rationales) can always be shortened to fit
+// instead of sinking the whole topic's short link.
+const MAX_QUESTION_TEXT = 1900;
+const MAX_ANSWER_TEXT = 1400;
+const MAX_OPTION_TEXT = 650;
+const MAX_OPTIONS = 8;
+const MIN_OPTIONS = 2;
+const MAX_TITLE = 130;
+const MAX_TOPIC_NAME = 110;
+
+const truncate = (value: string, max: number): string => (
+  value.length > max ? `${value.slice(0, max - 1).trimEnd()}…` : value
+);
+
+/**
+ * Sanitizes one question the same way the Worker will, returning null when
+ * the question has nothing the Worker will accept as an answer (no option
+ * index, no correct-answer text, no explanation/model answer). The Worker
+ * treats that as a hard, non-retryable 400 for the *entire* request — so a
+ * single stray unanswered question used to be enough to sink every other
+ * question in the same topic. Dropping it here instead keeps the rest of
+ * the topic shareable.
+ */
+function toShortCodeQuestion(q: SharedQuestion): SharedQuestion | null {
+  const requestedType = q.questionType === 'mcq' || q.questionType === 'short_answer' ? q.questionType : 'essay';
+  const questionText = truncate(cleanText(q.questionText) || '', MAX_QUESTION_TEXT);
+  if (!questionText) return null;
+
+  // Derive the option-backed answer text from the *original* options list
+  // before any trimming/truncating, so a correct option that only falls out
+  // of range after slicing to MAX_OPTIONS (or after blank options are
+  // dropped) still keeps its answer text as a fallback.
+  const originalOptions = (q.options || []).map((option) => option?.trim()).filter((option): option is string => Boolean(option));
+  const originalOptionAnswer = Number.isInteger(q.correctOption) && (q.correctOption as number) < originalOptions.length
+    ? originalOptions[q.correctOption as number]
+    : undefined;
+  const fallbackAnswer = cleanText(q.correctAnswer) || cleanText(originalOptionAnswer) || cleanText(q.explanation);
+
+  const trimmedOptions = requestedType === 'mcq'
+    ? originalOptions.map((option) => truncate(option, MAX_OPTION_TEXT)).slice(0, MAX_OPTIONS)
+    : undefined;
+  const optionIndexSurvived =
+    trimmedOptions && Number.isInteger(q.correctOption) && (q.correctOption as number) < trimmedOptions.length;
+  // A real question bank sometimes has too few usable options once blanks
+  // are filtered out (or an original index that no longer lines up after
+  // trimming to 8 options). Either used to make the Worker reject the whole
+  // question — and with it, the whole topic — instead of just falling back
+  // to a short-answer question with the same correct answer text.
+  const canStayMcq = Boolean(trimmedOptions) && trimmedOptions!.length >= MIN_OPTIONS;
+  const type = requestedType === 'mcq' && canStayMcq ? 'mcq' : requestedType === 'mcq' ? 'short_answer' : requestedType;
+  const options = type === 'mcq' ? trimmedOptions : undefined;
+  const correctOption = type === 'mcq' && optionIndexSurvived ? q.correctOption : undefined;
+  const optionAnswer = type === 'mcq' && options && correctOption !== undefined ? options[correctOption] : undefined;
+  const answer = optionAnswer ? cleanText(optionAnswer) || fallbackAnswer : fallbackAnswer;
+
+  // The Worker requires every mcq question to resolve a correct option OR a
+  // correct-answer string, and every short_answer/essay question to have a
+  // correct-answer string (explanation folds into it above). A question
+  // with none of those can never be made to pass — drop it rather than let
+  // it reject the whole topic.
+  if (type === 'mcq' ? correctOption === undefined && !answer : !answer) return null;
+
+  return {
+    questionText,
+    questionType: type,
+    difficulty: q.difficulty,
+    options,
+    correctOption,
+    correctAnswer: answer ? truncate(answer, MAX_ANSWER_TEXT) : undefined,
+  };
+}
+
 function toShortCodePack(pack: QuickQuizPack): QuickQuizPack {
-  const questions = pack.questions.map((q): SharedQuestion => {
-    const type = q.questionType === 'mcq' || q.questionType === 'short_answer' ? q.questionType : 'essay';
-    const options = type === 'mcq' ? (q.options || []).map((option) => option.trim()).filter(Boolean) : undefined;
-    const correctOption = type === 'mcq' && Number.isInteger(q.correctOption) ? q.correctOption : undefined;
-    const optionAnswer = type === 'mcq' && options && correctOption !== undefined ? options[correctOption] : undefined;
-    return {
-      questionText: cleanText(q.questionText) || q.questionText,
-      questionType: type,
-      difficulty: q.difficulty,
-      options,
-      correctOption,
-      correctAnswer: cleanText(q.correctAnswer) || optionAnswer || cleanText(q.explanation),
-    };
-  });
+  const questions = pack.questions
+    .map(toShortCodeQuestion)
+    .filter((q): q is SharedQuestion => q !== null);
   return {
     format: QUICK_QUIZ_FORMAT,
     version: QUICK_QUIZ_VERSION,
-    title: cleanText(pack.title) || 'Shared PharmaTRACK Quiz',
+    title: truncate(cleanText(pack.title) || 'Shared PharmaTRACK Quiz', MAX_TITLE),
     exportedAt: pack.exportedAt || new Date().toISOString(),
     course: pack.course,
-    topic: pack.topic,
+    topic: pack.topic?.name ? { name: truncate(pack.topic.name, MAX_TOPIC_NAME) } : pack.topic,
     timeLimitMinutes: normalizeTimeLimitMinutes(pack.timeLimitMinutes),
     questionCount: questions.length,
     questions,
@@ -341,15 +409,27 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function createShortQuickQuizCode(pack: QuickQuizPack): Promise<string | null> {
+export interface ShortQuickQuizCodeResult {
+  code: string | null;
+  /**
+   * True when the server permanently rejected this topic's content (e.g. a
+   * field still over its cap after client-side truncation, or malformed
+   * data) rather than a network/availability problem. Lets a course share
+   * tell "this topic's content could not be shortened enough" apart from
+   * "try again, the connection dropped".
+   */
+  rejected?: boolean;
+}
+
+export async function createShortQuickQuizCode(pack: QuickQuizPack): Promise<ShortQuickQuizCodeResult> {
   const base = apiBase();
-  if (base === null || typeof fetch !== 'function') return null;
+  if (base === null || typeof fetch !== 'function') return { code: null };
   const body = JSON.stringify({ pack: toShortCodePack(pack) });
   // A single network blip or a momentary rate limit should not be the
   // difference between a topic getting a short link or being packed inline
   // (which is what used to blow up big courses). A few quick retries make
   // the short link the common outcome even on flaky connections.
-  const attempts = 3;
+  const attempts = 4;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const response = await fetch(`${base}/api/v1/quick-quizzes`, {
@@ -359,15 +439,16 @@ export async function createShortQuickQuizCode(pack: QuickQuizPack): Promise<str
       });
       if (response.ok) {
         const payload = await response.json() as { code?: string };
-        return payload.code || null;
+        return { code: payload.code || null };
       }
-      if (attempt === attempts || !RETRYABLE_STATUS.has(response.status)) return null;
+      if (!RETRYABLE_STATUS.has(response.status)) return { code: null, rejected: true };
+      if (attempt === attempts) return { code: null };
     } catch {
-      if (attempt === attempts) return null;
+      if (attempt === attempts) return { code: null };
     }
-    await delay(250 * attempt);
+    await delay(400 * attempt);
   }
-  return null;
+  return { code: null };
 }
 
 export async function fetchQuickQuizPackByCode(code: string): Promise<QuickQuizPack> {
@@ -393,7 +474,7 @@ export function quickQuizCodeUrl(code: string, href: string = window.location.hr
 }
 
 export async function quickQuizShareUrl(pack: QuickQuizPack, href: string = window.location.href): Promise<ShareUrlResult> {
-  const code = await createShortQuickQuizCode(pack);
+  const { code } = await createShortQuickQuizCode(pack);
   if (code) return { url: quickQuizCodeUrl(code, href), mode: 'short-code' };
 
   const url = quickQuizUrl(pack, href);

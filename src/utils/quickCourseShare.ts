@@ -146,6 +146,13 @@ export interface QuickCourseShareResult {
    * reported so the student can retry just the ones that are missing.
    */
   failedTopics: string[];
+  /**
+   * Subset of failedTopics the server permanently rejected (as opposed to a
+   * network/connectivity problem) — content that could not be made to fit
+   * even after client-side trimming. Retrying immediately will not help
+   * these; the course page still links straight back to them.
+   */
+  rejectedTopics: string[];
 }
 
 /**
@@ -188,6 +195,7 @@ export async function createQuickCourseShare(
   const entries: QuickCourseEntry[] = [];
   const offlineTopics: string[] = [];
   const failedTopics: string[] = [];
+  const rejectedTopics: string[] = [];
 
   for (let index = 0; index < usable.length; index += 1) {
     const topic = usable[index];
@@ -201,7 +209,7 @@ export async function createQuickCourseShare(
     });
     if (!quizPack) continue;
 
-    const code = await createShortQuickQuizCode(quizPack);
+    const { code, rejected } = await createShortQuickQuizCode(quizPack);
     if (code) {
       entries.push({ name: topic.name, questionCount: quizPack.questionCount, code });
       continue;
@@ -217,6 +225,7 @@ export async function createQuickCourseShare(
       entries.push({ name: topic.name, questionCount: quizPack.questionCount, pack: encodedPack });
     } else {
       failedTopics.push(topic.name);
+      if (rejected) rejectedTopics.push(topic.name);
     }
   }
 
@@ -265,5 +274,5 @@ export async function createQuickCourseShare(
     );
   }
 
-  return { url, pack, offlineTopics, failedTopics };
+  return { url, pack, offlineTopics, failedTopics, rejectedTopics };
 }

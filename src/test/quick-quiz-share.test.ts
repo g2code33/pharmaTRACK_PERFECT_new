@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   buildQuickQuizPack,
+  createShortQuickQuizCode,
   decodeQuickQuizPack,
   encodeLegacyQuickQuizPack,
   encodeQuickQuizPack,
@@ -102,6 +103,112 @@ describe('quick quiz sharing', () => {
     expect(source).not.toContain('window.prompt');
     expect(source).not.toContain('window.alert');
     expect(source).not.toContain('navigator.share');
+  });
+
+  it('shortens oversized fields instead of letting the server reject the whole upload', async () => {
+    vi.stubEnv('VITE_CLOUDFLARE_API_BASE_URL', 'https://api.example.test');
+    const originalFetch = globalThis.fetch;
+    let posted: any;
+    globalThis.fetch = (async (_input, init) => {
+      posted = JSON.parse(String(init?.body || '{}'));
+      return new Response(JSON.stringify({ code: 'short1' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    try {
+      const huge = question('huge');
+      huge.questionText = 'Q '.repeat(1500); // well past the server's 2000-char cap
+      huge.options = ['Answer A '.repeat(100), 'Answer B', 'Answer C'];
+      huge.correctAnswer = 'Because '.repeat(400);
+      const pack = buildQuickQuizPack([huge], { title: 'Long questions' })!;
+      const result = await createShortQuickQuizCode(pack);
+
+      expect(result.code).toBe('short1');
+      const sent = posted.pack.questions[0];
+      expect(sent.questionText.length).toBeLessThanOrEqual(2000);
+      expect(sent.options.every((o: string) => o.length <= 700)).toBe(true);
+      expect(sent.correctAnswer.length).toBeLessThanOrEqual(1500);
+    } finally {
+      globalThis.fetch = originalFetch;
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('falls back a question to short-answer when trimming leaves it with too few options, keeping its answer', async () => {
+    vi.stubEnv('VITE_CLOUDFLARE_API_BASE_URL', 'https://api.example.test');
+    const originalFetch = globalThis.fetch;
+    let posted: any;
+    globalThis.fetch = (async (_input, init) => {
+      posted = JSON.parse(String(init?.body || '{}'));
+      return new Response(JSON.stringify({ code: 'short2' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    try {
+      const sparse = question('sparse');
+      sparse.options = ['Only one real option', '', '   '];
+      sparse.correctOption = 0;
+      sparse.correctAnswer = '';
+      const pack = buildQuickQuizPack([sparse], { title: 'Sparse options' })!;
+      const result = await createShortQuickQuizCode(pack);
+
+      expect(result.code).toBe('short2');
+      const sent = posted.pack.questions[0];
+      expect(sent.questionType).toBe('short_answer');
+      expect(sent.options).toBeUndefined();
+      expect(sent.correctAnswer).toBe('Only one real option');
+    } finally {
+      globalThis.fetch = originalFetch;
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('drops a genuinely unanswered question instead of letting it sink every other question in the topic', async () => {
+    vi.stubEnv('VITE_CLOUDFLARE_API_BASE_URL', 'https://api.example.test');
+    const originalFetch = globalThis.fetch;
+    let posted: any;
+    globalThis.fetch = (async (_input, init) => {
+      posted = JSON.parse(String(init?.body || '{}'));
+      return new Response(JSON.stringify({ code: 'short3' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    try {
+      const unanswered = question('blank');
+      unanswered.options = undefined;
+      unanswered.correctOption = undefined;
+      unanswered.correctAnswer = '';
+      unanswered.explanation = '';
+      unanswered.modelAnswer = '';
+      unanswered.questionType = 'short_answer';
+      const good = question('good');
+      const pack = buildQuickQuizPack([unanswered, good], { title: 'Mixed quality' })!;
+      const result = await createShortQuickQuizCode(pack);
+
+      expect(result.code).toBe('short3');
+      expect(posted.pack.questions).toHaveLength(1);
+      expect(posted.pack.questions[0].questionText).toBe('Question good?');
+    } finally {
+      globalThis.fetch = originalFetch;
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reports a permanent server rejection separately from a retryable failure', async () => {
+    vi.stubEnv('VITE_CLOUDFLARE_API_BASE_URL', 'https://api.example.test');
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(null, { status: 400 })) as typeof fetch;
+    try {
+      const pack = buildQuickQuizPack([question('1')], { title: 'Rejected' })!;
+      const result = await createShortQuickQuizCode(pack);
+      expect(result).toEqual({ code: null, rejected: true });
+    } finally {
+      globalThis.fetch = originalFetch;
+      vi.unstubAllEnvs();
+    }
   });
 
   it('never shares native tauri://localhost links outside the desktop app', async () => {
