@@ -196,13 +196,15 @@ describe('creating a course share', () => {
     expect(seen).toEqual(['1/3 One', '2/3 Two', '3/3 Three']);
   });
 
-  it('keeps a topic the server rejected by packing it into the link', async () => {
+  it('keeps a topic the server permanently rejected by packing it into the link', async () => {
     let call = 0;
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
         call += 1;
-        if (call === 1) return { ok: false, status: 500 } as unknown as Response;
+        // 400 is a permanent rejection (the pack itself was invalid), so it
+        // must not be retried — the very next call belongs to the next topic.
+        if (call === 1) return { ok: false, status: 400 } as unknown as Response;
         return { ok: true, json: async () => ({ code: 'abcdefghij' }) } as unknown as Response;
       }),
     );
@@ -214,9 +216,53 @@ describe('creating a course share', () => {
     );
 
     expect(result.offlineTopics).toEqual(['Offline topic']);
+    expect(result.failedTopics).toEqual([]);
     expect(result.pack.entries[0].pack).toBeTruthy();
     expect(result.pack.entries[0].code).toBeUndefined();
     expect(result.pack.entries[1].code).toBe('abcdefghij');
+  });
+
+  it('retries a topic through a transient server error instead of giving up immediately', async () => {
+    let call = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        call += 1;
+        // The first two attempts look like a blip (server error); the short
+        // link should still be used once the retry succeeds.
+        if (call <= 2) return { ok: false, status: 500 } as unknown as Response;
+        return { ok: true, json: async () => ({ code: 'retriedcode1' }) } as unknown as Response;
+      }),
+    );
+
+    const result = await createQuickCourseShare(
+      [topicInput('Flaky topic', 2)],
+      { title: 'Course' },
+      { href: HREF },
+    );
+
+    expect(call).toBe(3);
+    expect(result.offlineTopics).toEqual([]);
+    expect(result.failedTopics).toEqual([]);
+    expect(result.pack.entries[0].code).toBe('retriedcode1');
+  });
+
+  it('never fails the whole course on size: a topic too big even to inline is left out, not fatal', async () => {
+    // No API configured, so every topic falls back to its own inline pack.
+    vi.stubEnv('VITE_CLOUDFLARE_API_BASE_URL', '');
+    const huge = topicInput('Huge topic', 400);
+    const small = topicInput('Small topic', 2);
+
+    const result = await createQuickCourseShare([huge, small], { title: 'Course' }, { href: HREF });
+
+    // The course link still comes back successfully …
+    expect(result.url.length).toBeLessThan(1800);
+    // … the small topic that fits is kept inline …
+    expect(result.pack.entries.some((entry) => entry.name === 'Small topic' && entry.pack)).toBe(
+      true,
+    );
+    // … and the huge one that could not fit safely is reported, not thrown.
+    expect(result.failedTopics).toEqual(['Huge topic']);
   });
 
   it('refuses a course with nothing in it', async () => {

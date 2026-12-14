@@ -1002,12 +1002,14 @@ const SecureExamination: React.FC = () => {
                           {qr.isCorrect !== undefined && (
                             <span
                               className={`text-xs px-2 py-0.5 rounded font-black shrink-0 ${
-                                qr.isCorrect
-                                  ? 'bg-emerald-100 text-emerald-700'
-                                  : 'bg-rose-100 text-rose-700'
+                                !(qr.answer || '').trim()
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : qr.isCorrect
+                                    ? 'bg-emerald-100 text-emerald-700'
+                                    : 'bg-rose-100 text-rose-700'
                               }`}
                             >
-                              {qr.isCorrect ? 'Correct' : 'Incorrect'}
+                              {!(qr.answer || '').trim() ? 'Unanswered' : qr.isCorrect ? 'Correct' : 'Incorrect'}
                             </span>
                           )}
                         </div>
