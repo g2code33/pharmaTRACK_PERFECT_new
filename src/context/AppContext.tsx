@@ -561,6 +561,35 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
+// This used to require `student !== null || courses.length > 0`, which
+// silently dropped everything else: a user with highlights, notes or
+// timetable entries but no course yet had their work discarded on reload.
+// Save whenever there is anything worth saving. Shared by the debounced
+// autosave and the unload/visibility flush below so both agree on what
+// counts as "something to lose".
+const stateHasPersistableContent = (state: AppState): boolean => (
+  state.student !== null ||
+  state.courses.length > 0 ||
+  state.topics.length > 0 ||
+  state.slides.length > 0 ||
+  state.notes.length > 0 ||
+  state.highlights.length > 0 ||
+  state.savedInsights.length > 0 ||
+  state.examQuestions.length > 0 ||
+  state.quizHistory.length > 0 ||
+  state.studyPlans.length > 0 ||
+  state.examDates.length > 0 ||
+  state.learningObjectives.length > 0 ||
+  (state.learningRecords?.length ?? 0) > 0 ||
+  (state.clinicalCases?.length ?? 0) > 0 ||
+  (state.clinicalAttempts?.length ?? 0) > 0 ||
+  state.activities.length > 0 ||
+  state.timetablePdf !== null ||
+  state.timetables.class.length > 0 ||
+  state.timetables.quiz.length > 0 ||
+  state.timetables.exam.length > 0
+);
+
 const scheduleNonUrgent = (
   callback: () => void,
   timeout = 5000,
@@ -891,39 +920,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return () => subscription.unsubscribe();
   }, [state.student?.id, state.isLoggedIn]);
 
+  // Guard only against the very first render, before LOAD_STATE has run —
+  // writing then would clobber saved data with an empty state.
   useEffect(() => {
     let cancelSave: (() => void) | null = null;
     const timeoutId = setTimeout(() => {
-      // Guard only against the very first render, before LOAD_STATE has run —
-      // writing then would clobber saved data with an empty state.
-      //
-      // This used to require `student !== null || courses.length > 0`, which
-      // silently dropped everything else: a user with highlights, notes or
-      // timetable entries but no course yet had their work discarded on
-      // reload. Save whenever there is anything worth saving.
-      const hasContent =
-        state.student !== null ||
-        state.courses.length > 0 ||
-        state.topics.length > 0 ||
-        state.slides.length > 0 ||
-        state.notes.length > 0 ||
-        state.highlights.length > 0 ||
-        state.savedInsights.length > 0 ||
-        state.examQuestions.length > 0 ||
-        state.quizHistory.length > 0 ||
-        state.studyPlans.length > 0 ||
-        state.examDates.length > 0 ||
-        state.learningObjectives.length > 0 ||
-        (state.learningRecords?.length ?? 0) > 0 ||
-        (state.clinicalCases?.length ?? 0) > 0 ||
-        (state.clinicalAttempts?.length ?? 0) > 0 ||
-        state.activities.length > 0 ||
-        state.timetablePdf !== null ||
-        state.timetables.class.length > 0 ||
-        state.timetables.quiz.length > 0 ||
-        state.timetables.exam.length > 0;
-
-      if (hasContent) {
+      if (stateHasPersistableContent(state)) {
         cancelSave = scheduleNonUrgent(() => saveState(state), 8000);
       }
     }, 1000); // Debounce saves, then write when idle so reading stays smooth.
@@ -932,6 +934,34 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       cancelSave?.();
     };
   }, [state]);
+
+  // The debounce + idle scheduling above keep typing/scrolling smooth, but
+  // they can leave a just-created course or topic unsaved for a few seconds.
+  // A refresh, tab close or app switch in that window used to silently lose
+  // it — nothing ever flushed the pending save early. `stateRef` always
+  // holds the latest state so these listeners (attached once) never need to
+  // re-subscribe on every keystroke, and `pagehide`/`visibilitychange` catch
+  // the refresh/close/background cases that `beforeunload` alone misses on
+  // mobile browsers and PWAs.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  useEffect(() => {
+    const flushNow = () => {
+      const current = stateRef.current;
+      if (stateHasPersistableContent(current)) saveState(current);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   const getCourseProgress = (courseId: string): number => {
     const topics = state.topics.filter((t) => t.courseId === courseId);
