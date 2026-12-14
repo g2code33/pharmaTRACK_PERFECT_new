@@ -247,6 +247,29 @@ describe('creating a course share', () => {
     expect(result.pack.entries[0].code).toBe('retriedcode1');
   });
 
+  it('marks a topic that was permanently rejected and too big to inline as rejected, not just failed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 400 }) as unknown as Response),
+    );
+
+    // The big topic is too large to absorb through the inline fallback, so
+    // it lands in failedTopics — and because every attempt came back 400 (a
+    // permanent rejection, not a network blip), it should also be reported
+    // in rejectedTopics so the student knows retrying right away will not
+    // help. The small topic keeps the course link itself alive by falling
+    // back to an inline pack.
+    const result = await createQuickCourseShare(
+      [topicInput('Rejected topic', 400), topicInput('Small topic', 2)],
+      { title: 'Course' },
+      { href: HREF },
+    );
+
+    expect(result.failedTopics).toEqual(['Rejected topic']);
+    expect(result.rejectedTopics).toEqual(['Rejected topic']);
+    expect(result.pack.entries.some((entry) => entry.name === 'Small topic' && entry.pack)).toBe(true);
+  });
+
   it('never fails the whole course on size: a topic too big even to inline is left out, not fatal', async () => {
     // No API configured, so every topic falls back to its own inline pack.
     vi.stubEnv('VITE_CLOUDFLARE_API_BASE_URL', '');

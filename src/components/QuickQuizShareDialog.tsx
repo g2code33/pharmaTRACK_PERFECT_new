@@ -17,6 +17,7 @@ type Stage =
       copied: boolean;
       offlineTopics?: string[];
       failedTopics?: string[];
+      rejectedTopics?: string[];
     }
   | { kind: 'error'; message: string };
 
@@ -105,7 +106,7 @@ export function useQuickQuizShare(): QuickQuizShareController {
         if (job.kind === 'course') {
           // Each topic becomes its own quiz link, so the course link stays
           // short however many topics there are.
-          const { url, offlineTopics, failedTopics } = await createQuickCourseShare(
+          const { url, offlineTopics, failedTopics, rejectedTopics } = await createQuickCourseShare(
             job.topics,
             { title: job.title, course: job.course, timeLimitMinutes },
             {
@@ -117,7 +118,7 @@ export function useQuickQuizShare(): QuickQuizShareController {
             },
           );
           const copied = await copyTextToClipboard(url);
-          setStage({ kind: 'ready', url, mode: 'course', copied, offlineTopics, failedTopics });
+          setStage({ kind: 'ready', url, mode: 'course', copied, offlineTopics, failedTopics, rejectedTopics });
           return;
         }
         const timedPack: QuickQuizPack = { ...job.pack, timeLimitMinutes };
@@ -308,8 +309,12 @@ export function useQuickQuizShare(): QuickQuizShareController {
                 {stage.failedTopics.length} topic
                 {stage.failedTopics.length === 1 ? ' could' : 's could'} not be shared this
                 time and {stage.failedTopics.length === 1 ? 'was' : 'were'} left out of this
-                link so the rest of the course still works: {stage.failedTopics.join(', ')}.
-                Try sharing again later to include {stage.failedTopics.length === 1 ? 'it' : 'them'}.
+                link so the rest of the course still works: {stage.failedTopics.join(', ')}.{' '}
+                {stage.rejectedTopics?.length === stage.failedTopics.length
+                  ? `The server rejected ${stage.rejectedTopics.length === 1 ? 'it' : 'them'} — try removing or shortening the longest question or answer in ${stage.rejectedTopics.length === 1 ? 'that topic' : 'those topics'} and share again.`
+                  : stage.rejectedTopics?.length
+                    ? 'Some of these were rejected by the server (try shortening their longest question or answer); the rest likely just need a retry.'
+                    : `Try sharing again${stage.failedTopics.length === 1 ? '' : ' later'} to include ${stage.failedTopics.length === 1 ? 'it' : 'them'}.`}
               </p>
             ) : null}
 
