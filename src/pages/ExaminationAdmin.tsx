@@ -1959,7 +1959,11 @@ const ExaminationAdmin: React.FC = () => {
                             <td className="p-2 text-xs text-slate-600">{correctText ?? '—'}</td>
                             <td className="p-2 font-black whitespace-nowrap">
                               {questionResult.marksAwarded}/{questionResult.maxMarks}{' '}
-                              {questionResult.isCorrect ? '✓' : '✗'}
+                              {questionResult.isCorrect
+                                ? '✓'
+                                : questionResult.answer.trim()
+                                  ? '✗'
+                                  : '— Unanswered'}
                             </td>
                           </tr>
                         );

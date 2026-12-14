@@ -2,8 +2,13 @@ import type { R2Bucket, R2MultipartUpload, R2UploadedPart } from '@cloudflare/wo
 
 const API_PREFIX = '/api/v1';
 const MAX_METADATA_BODY = 16 * 1024;
-const MAX_QUICK_QUIZ_BODY = 1024 * 1024;
-const MAX_QUICK_QUIZ_QUESTIONS = 500;
+// A whole course can land on one topic's short link (course sharing never
+// mixes topics into one upload), so this ceiling has to comfortably clear a
+// single large topic — raised from 1 MiB/500 questions after a course with
+// 1,007 questions across 10 topics failed to share because one topic alone
+// exceeded the old limits.
+const MAX_QUICK_QUIZ_BODY = 8 * 1024 * 1024;
+const MAX_QUICK_QUIZ_QUESTIONS = 5000;
 const MAX_MULTIPART_PART_BYTES = 100 * 1024 * 1024;
 const QUICK_QUIZ_CODE = /^[A-Za-z0-9_-]{8,32}$/;
 const QUICK_QUIZ_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';

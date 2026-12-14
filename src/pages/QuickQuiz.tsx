@@ -15,6 +15,7 @@ import {
   Home,
   Layers,
   Loader2,
+  MinusCircle,
   Pause,
   RotateCcw,
   Save,
@@ -917,19 +918,39 @@ const QuickQuiz: React.FC = () => {
 
           <div className="rounded-3xl bg-white shadow-sm border border-slate-200 overflow-hidden">
             {packResult.questions.map((q, idx) => {
-              const correct = gradeAnswer(q, answers[q.id] || '');
+              const answered = Boolean((answers[q.id] || '').trim());
+              const correct = answered && gradeAnswer(q, answers[q.id] || '');
               return (
                 <div key={q.id} className="p-4 border-b last:border-0">
                   <div className="flex items-start gap-3">
                     <span
-                      className={`mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${correct ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}
+                      className={`mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+                        !answered
+                          ? 'bg-slate-200 text-slate-600'
+                          : correct
+                            ? 'bg-green-100 text-green-700'
+                            : 'bg-red-100 text-red-700'
+                      }`}
                     >
-                      {correct ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />}
+                      {!answered ? (
+                        <MinusCircle className="w-4 h-4" />
+                      ) : correct ? (
+                        <Check className="w-4 h-4" />
+                      ) : (
+                        <X className="w-4 h-4" />
+                      )}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="font-bold text-slate-900">
-                        Q{idx + 1}. {q.questionText}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-bold text-slate-900">
+                          Q{idx + 1}. {q.questionText}
+                        </p>
+                        {!answered && (
+                          <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-bold text-slate-700">
+                            Unanswered
+                          </span>
+                        )}
+                      </div>
                       <p className="mt-1 text-sm text-slate-600">
                         <strong>Your answer:</strong> {answerLabel(q, answers[q.id] || '')}
                       </p>

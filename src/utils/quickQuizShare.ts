@@ -332,21 +332,42 @@ function toShortCodePack(pack: QuickQuizPack): QuickQuizPack {
   };
 }
 
+/** Transient failures worth a retry: request-timeout-ish, rate limiting, and
+ * server errors. Anything else (400, 413, …) means the pack itself was
+ * rejected and retrying it would only fail the same way again. */
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function createShortQuickQuizCode(pack: QuickQuizPack): Promise<string | null> {
   const base = apiBase();
   if (base === null || typeof fetch !== 'function') return null;
-  try {
-    const response = await fetch(`${base}/api/v1/quick-quizzes`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pack: toShortCodePack(pack) }),
-    });
-    if (!response.ok) return null;
-    const payload = await response.json() as { code?: string };
-    return payload.code || null;
-  } catch {
-    return null;
+  const body = JSON.stringify({ pack: toShortCodePack(pack) });
+  // A single network blip or a momentary rate limit should not be the
+  // difference between a topic getting a short link or being packed inline
+  // (which is what used to blow up big courses). A few quick retries make
+  // the short link the common outcome even on flaky connections.
+  const attempts = 3;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/api/v1/quick-quizzes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+      if (response.ok) {
+        const payload = await response.json() as { code?: string };
+        return payload.code || null;
+      }
+      if (attempt === attempts || !RETRYABLE_STATUS.has(response.status)) return null;
+    } catch {
+      if (attempt === attempts) return null;
+    }
+    await delay(250 * attempt);
   }
+  return null;
 }
 
 export async function fetchQuickQuizPackByCode(code: string): Promise<QuickQuizPack> {

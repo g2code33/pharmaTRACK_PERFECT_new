@@ -186,6 +186,8 @@ export interface QuizReviewItem {
   questionId: string;
   questionText: string;
   correct: boolean;
+  /** False when the student left this question blank — distinct from a wrong answer. */
+  answered: boolean;
   yourAnswer: string;
   correctAnswer: string;
   explanation: string;
@@ -516,6 +518,7 @@ export function quizReview(
       questionId: answer.questionId,
       questionText: question?.questionText || 'This question is no longer in the bank',
       correct: answer.isCorrect,
+      answered: Boolean((answer.answer || '').trim()),
       yourAnswer: displayAnswer(question, answer.answer),
       correctAnswer: question ? correctAnswerText(question) : '',
       explanation: question ? explanationText(question) : '',

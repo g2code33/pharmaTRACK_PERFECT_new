@@ -139,14 +139,33 @@ export interface QuickCourseShareResult {
   pack: QuickCoursePack;
   /** Topics that had to fall back to an offline link. */
   offlineTopics: string[];
+  /**
+   * Topics that could not be shared at all this time — too big to pack
+   * inline without risking the link, or rejected outright even after
+   * retries. The rest of the course still shares successfully; these are
+   * reported so the student can retry just the ones that are missing.
+   */
+  failedTopics: string[];
 }
+
+/**
+ * A single topic's own inline fallback is never allowed to blow the whole
+ * course link's budget by itself — that used to be exactly how one big topic
+ * could sink the entire course share. Anything past this share of the budget
+ * is dropped from the link (not from the topic's own short-link attempt) and
+ * reported as a failed topic instead.
+ */
+const MAX_INLINE_TOPIC_LENGTH = Math.floor(INLINE_LINK_MAX_LENGTH * 0.6);
 
 /**
  * Turns a course's topics into one shareable link.
  *
  * Each topic is uploaded on its own so one failure does not lose the rest; a
  * topic that cannot be uploaded falls back to an offline link carried inside
- * the course link itself.
+ * the course link itself when that is small enough to stay safe, and is
+ * otherwise left out of the link and reported back — a course share never
+ * fails outright just because of its size, no matter how many topics or
+ * questions it holds.
  */
 export async function createQuickCourseShare(
   topics: QuickCourseTopicInput[],
@@ -168,6 +187,7 @@ export async function createQuickCourseShare(
   const timeLimitMinutes = normalizeMinutes(meta.timeLimitMinutes);
   const entries: QuickCourseEntry[] = [];
   const offlineTopics: string[] = [];
+  const failedTopics: string[] = [];
 
   for (let index = 0; index < usable.length; index += 1) {
     const topic = usable[index];
@@ -186,15 +206,25 @@ export async function createQuickCourseShare(
       entries.push({ name: topic.name, questionCount: quizPack.questionCount, code });
       continue;
     }
-    offlineTopics.push(topic.name);
-    entries.push({
-      name: topic.name,
-      questionCount: quizPack.questionCount,
-      pack: encodeQuickQuizPack(quizPack),
-    });
+
+    // The short link could not be created even after retries. Only fall
+    // back to packing the topic into the course link when that cannot, on
+    // its own, make the whole link unsafe; otherwise leave it out and
+    // report it so the student can retry just that topic.
+    const encodedPack = encodeQuickQuizPack(quizPack);
+    if (encodedPack.length <= MAX_INLINE_TOPIC_LENGTH) {
+      offlineTopics.push(topic.name);
+      entries.push({ name: topic.name, questionCount: quizPack.questionCount, pack: encodedPack });
+    } else {
+      failedTopics.push(topic.name);
+    }
   }
 
-  if (!entries.length) throw new Error('This course has no questions to share yet.');
+  if (!entries.length) {
+    throw new Error(
+      'None of the topics in this course could be shared. Check your internet connection and try again.',
+    );
+  }
 
   const pack: QuickCoursePack = {
     format: QUICK_COURSE_FORMAT,
@@ -205,11 +235,35 @@ export async function createQuickCourseShare(
     entries,
   };
 
-  const url = quickCourseUrl(pack, options.href ?? window.location.href);
-  if (url.length > INLINE_LINK_MAX_LENGTH) {
+  const href = options.href ?? window.location.href;
+  let url = quickCourseUrl(pack, href);
+
+  // However many topics fell back to an inline pack, the course link must
+  // never fail outright on size: drop the heaviest inline entries (moving
+  // them to "failed", not fatal) until it fits. Short-code entries are a
+  // handful of bytes each and are never dropped.
+  while (url.length > INLINE_LINK_MAX_LENGTH) {
+    let heaviestIndex = -1;
+    let heaviestLength = -1;
+    pack.entries.forEach((entry, entryIndex) => {
+      if (entry.pack && entry.pack.length > heaviestLength) {
+        heaviestLength = entry.pack.length;
+        heaviestIndex = entryIndex;
+      }
+    });
+    if (heaviestIndex === -1) break;
+    const [removed] = pack.entries.splice(heaviestIndex, 1);
+    const offlineIndex = offlineTopics.indexOf(removed.name);
+    if (offlineIndex !== -1) offlineTopics.splice(offlineIndex, 1);
+    failedTopics.push(removed.name);
+    url = quickCourseUrl(pack, href);
+  }
+
+  if (!pack.entries.length) {
     throw new Error(
-      'Could not create a short course link. Check your internet connection and try again — some topics had to be packed into the link itself, which made it too long.',
+      'None of the topics in this course could be shared. Check your internet connection and try again.',
     );
   }
-  return { url, pack, offlineTopics };
+
+  return { url, pack, offlineTopics, failedTopics };
 }

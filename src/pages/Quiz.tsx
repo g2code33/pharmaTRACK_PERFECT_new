@@ -32,6 +32,7 @@ import {
   FileQuestion,
   Share2,
   Pause,
+  MinusCircle,
 } from 'lucide-react';
 
 const QUIZ_SET_SIZE = 3;
@@ -918,10 +919,17 @@ const Quiz: React.FC = () => {
             <div className="divide-y">
               {review.mistakes.map((item, idx) => (
                 <div key={item.questionId} className="p-4 space-y-2">
-                  <p className="font-medium text-gray-800">
-                    {idx + 1}. {item.questionText}
-                  </p>
-                  <p className="text-sm text-red-700">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-medium text-gray-800">
+                      {idx + 1}. {item.questionText}
+                    </p>
+                    {!item.answered && (
+                      <span className="rounded-full bg-gray-200 px-2 py-0.5 text-xs font-bold text-gray-700">
+                        Unanswered
+                      </span>
+                    )}
+                  </div>
+                  <p className={`text-sm ${item.answered ? 'text-red-700' : 'text-gray-600'}`}>
                     <strong>Your answer:</strong> {item.yourAnswer}
                   </p>
                   <p className="text-sm text-green-800">
@@ -951,18 +959,29 @@ const Quiz: React.FC = () => {
                 <div key={item.questionId} className="p-4">
                   <div className="flex items-start gap-3">
                     <div
-                      className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${item.correct ? 'bg-green-100' : 'bg-red-100'}`}
+                      className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${
+                        !item.answered ? 'bg-gray-200' : item.correct ? 'bg-green-100' : 'bg-red-100'
+                      }`}
                     >
-                      {item.correct ? (
+                      {!item.answered ? (
+                        <MinusCircle className="w-4 h-4 text-gray-500" />
+                      ) : item.correct ? (
                         <Check className="w-4 h-4 text-green-600" />
                       ) : (
                         <X className="w-4 h-4 text-red-600" />
                       )}
                     </div>
                     <div className="flex-1">
-                      <p className="font-medium text-gray-800">
-                        Q{idx + 1}. {item.questionText}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-medium text-gray-800">
+                          Q{idx + 1}. {item.questionText}
+                        </p>
+                        {!item.answered && (
+                          <span className="rounded-full bg-gray-200 px-2 py-0.5 text-xs font-bold text-gray-700">
+                            Unanswered
+                          </span>
+                        )}
+                      </div>
                       {question?.questionType === 'mcq' && question.options && (
                         <div className="mt-2 space-y-1">
                           {question.options.map((opt, optIdx) => (
