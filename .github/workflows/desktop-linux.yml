@@ -51,9 +51,17 @@ jobs:
   linux:
     name: Linux amd64 (.deb)
     runs-on: ubuntu-22.04
+    # The "production" environment is where CLOUDFLARE_API_BASE_URL lives (see
+    # cloudflare.yml). Without it, the embedded web app has no production API
+    # base baked in, falls back to a native-shell placeholder domain that
+    # serves no API, and every Cloudflare-backed feature (quick quiz/course
+    # sharing, R2 uploads, ...) silently fails from the installed app even
+    # though the exact same code works from the browser build.
+    environment: production
     env:
       VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+      VITE_CLOUDFLARE_API_BASE_URL: ${{ vars.CLOUDFLARE_API_BASE_URL }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
