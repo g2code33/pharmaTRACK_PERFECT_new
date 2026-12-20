@@ -1,6 +1,6 @@
 [package]
 name = "pharmatrack"
-version = "1.4.40"
+version = "1.4.41"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
