@@ -153,6 +153,68 @@ describe('Cloudflare Worker storage boundary', () => {
     expect(await read.json()).toMatchObject({ pack: { title: 'Short share test', timeLimitMinutes: 20, questionCount: 1 } });
   });
 
+  it('creates and reads public short course links without requiring sign-in', async () => {
+    const r2 = new FakeR2();
+    const environment = makeEnvironment(r2, new Map());
+    (globalThis as typeof globalThis & { __cloudflareTestEnv?: unknown }).__cloudflareTestEnv = environment;
+    const pack = {
+      format: 'pharmatrack-quick-course',
+      version: 1,
+      title: 'PHA 301: Pharmacology',
+      course: { code: 'PHA 301', name: 'Pharmacology' },
+      timeLimitMinutes: 15,
+      entries: [
+        { name: 'Autonomic drugs', questionCount: 12, code: 'abcd1234ef' },
+        { name: 'Antibiotics', questionCount: 8, code: 'ghij5678kl' },
+      ],
+    };
+
+    const create = await worker.fetch(request('/api/v1/quick-courses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pack }),
+    }), environment);
+    expect(create.status).toBe(201);
+    const created = await create.json() as { code: string };
+    expect(created.code).toMatch(/^[A-Za-z0-9_-]{8,32}$/);
+    expect(r2.put).toHaveBeenCalledTimes(1);
+
+    const read = await worker.fetch(request(`/api/v1/quick-courses/${created.code}`), environment);
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      pack: {
+        title: 'PHA 301: Pharmacology',
+        timeLimitMinutes: 15,
+        entries: [
+          { name: 'Autonomic drugs', questionCount: 12, code: 'abcd1234ef' },
+          { name: 'Antibiotics', questionCount: 8, code: 'ghij5678kl' },
+        ],
+      },
+    });
+  });
+
+  it('rejects a course upload that carries no usable topic reference', async () => {
+    const r2 = new FakeR2();
+    const environment = makeEnvironment(r2, new Map());
+    (globalThis as typeof globalThis & { __cloudflareTestEnv?: unknown }).__cloudflareTestEnv = environment;
+
+    const response = await worker.fetch(request('/api/v1/quick-courses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pack: { title: 'Course', entries: [{ name: 'No link topic', questionCount: 2 }] } }),
+    }), environment);
+    expect(response.status).toBe(400);
+  });
+
+  it('returns 404 for an unknown course code without exposing storage details', async () => {
+    const r2 = new FakeR2();
+    const environment = makeEnvironment(r2, new Map());
+    (globalThis as typeof globalThis & { __cloudflareTestEnv?: unknown }).__cloudflareTestEnv = environment;
+
+    const response = await worker.fetch(request('/api/v1/quick-courses/doesnotexist1'), environment);
+    expect(response.status).toBe(404);
+  });
+
   it('allows the Windows/Tauri desktop origin to create short quick-quiz links', async () => {
     const r2 = new FakeR2();
     const environment = makeEnvironment(r2, new Map());

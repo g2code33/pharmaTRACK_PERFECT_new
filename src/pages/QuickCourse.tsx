@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -17,7 +17,9 @@ import {
 } from 'lucide-react';
 import { detectRuntimeCapabilities } from '../platform/runtime';
 import {
+  courseBackReferenceFromCode,
   decodeQuickCoursePack,
+  fetchQuickCoursePackByCode,
   quickCourseTopicRoute,
   type QuickCourseEntry,
   type QuickCoursePack,
@@ -52,10 +54,16 @@ const statusTone: Record<QuickCourseEntryProgress['status'], string> = {
  * what is finished, what is half-done and what has not been started.
  */
 const QuickCourse: React.FC = () => {
+  const { code: routeCode } = useParams<{ code?: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const runtime = detectRuntimeCapabilities();
   const courseParam = params.get('p') || '';
+  // A short course link (/qc/:code) carries only a code; the course pack
+  // itself has to be fetched, the same way a short quiz link already works.
+  const [codeResult, setCodeResult] = useState<{ loading: boolean; pack?: QuickCoursePack; error?: string }>(
+    () => (routeCode ? { loading: true } : { loading: false }),
+  );
   // Re-read progress whenever the page is shown again, so finishing a topic and
   // coming back immediately reflects the new score.
   const [progressTick, setProgressTick] = useState(0);
@@ -70,7 +78,33 @@ const QuickCourse: React.FC = () => {
     };
   }, []);
 
-  const decoded = useMemo<{ pack?: QuickCoursePack; error?: string }>(() => {
+  useEffect(() => {
+    if (!routeCode) return undefined;
+    let cancelled = false;
+    setCodeResult({ loading: true });
+    fetchQuickCoursePackByCode(routeCode)
+      .then((pack) => {
+        if (!cancelled) setCodeResult({ loading: false, pack });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setCodeResult({
+            loading: false,
+            error: error instanceof Error ? error.message : 'This course link could not be opened.',
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [routeCode]);
+
+  // Carries whatever this course link needs to send the student back here:
+  // either the short code or the inline encoded pack.
+  const courseBackReference = routeCode ? courseBackReferenceFromCode(routeCode) : courseParam;
+
+  const decoded = useMemo<{ pack?: QuickCoursePack; error?: string; loading?: boolean }>(() => {
+    if (routeCode) return codeResult;
     if (!courseParam) return { error: 'No course was found in this link.' };
     try {
       return { pack: decodeQuickCoursePack(courseParam) };
@@ -79,7 +113,7 @@ const QuickCourse: React.FC = () => {
         error: error instanceof Error ? error.message : 'This course link could not be opened.',
       };
     }
-  }, [courseParam]);
+  }, [routeCode, codeResult, courseParam]);
 
   // progressTick is a deliberate dependency: bumping it re-reads what this
   // device has finished, so returning from a topic shows the new score.
@@ -102,6 +136,17 @@ const QuickCourse: React.FC = () => {
       : 0;
     return { done: done.length, total: rows.length, questions, averagePercent };
   }, [rows]);
+
+  if (decoded.loading) {
+    return (
+      <div className="min-h-[100dvh] bg-slate-50">
+        <NativeTitleBar sticky />
+        <div className="mx-auto flex min-h-[calc(100dvh-4rem)] max-w-2xl items-center justify-center p-4 sm:p-8">
+          <p className="text-sm font-bold text-slate-500">Opening the shared course…</p>
+        </div>
+      </div>
+    );
+  }
 
   if (decoded.error || !decoded.pack) {
     return (
@@ -134,29 +179,31 @@ const QuickCourse: React.FC = () => {
       <div className="app-page-main mx-auto w-full max-w-4xl space-y-4 p-4 pb-16 sm:space-y-6 sm:p-8">
       {/* Web visitors get the app first; a packaged app is already the app. */}
       {!runtime.nativeHost && !runtime.isPWA ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3">
-          <p className="text-xs font-black uppercase tracking-wider text-slate-500">
+        <div className="sticky top-0 z-[400] -mx-4 flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-4 py-1.5 shadow-sm sm:-mx-8 sm:px-8">
+          <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">
             Works best in the PharmaTRACK app
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
               onClick={() =>
                 void openInstalledAppOrStore(
-                  `/quick-course?p=${encodeURIComponent(courseParam)}`,
+                  routeCode
+                    ? `/qc/${encodeURIComponent(routeCode)}`
+                    : `/quick-course?p=${encodeURIComponent(courseParam)}`,
                 )
               }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D6A4F] px-3 py-2 text-xs font-black text-white hover:bg-[#1B4332]"
+              className="inline-flex items-center gap-1 rounded-xl bg-[#2D6A4F] px-2 py-1 text-[10px] font-black text-white hover:bg-[#1B4332]"
             >
-              <ExternalLink className="h-3.5 w-3.5" /> Open in app
+              <ExternalLink className="h-3 w-3" /> Open in app
             </button>
             <a
               href={APP_STORE_URL}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1 text-[10px] font-black text-slate-700 hover:bg-slate-50"
             >
-              <Download className="h-3.5 w-3.5" /> Get app
+              <Download className="h-3 w-3" /> Get app
             </a>
           </div>
         </div>
@@ -258,7 +305,7 @@ const QuickCourse: React.FC = () => {
                 ) : null}
                 <button
                   type="button"
-                  onClick={() => navigate(quickCourseTopicRoute(entry, courseParam))}
+                  onClick={() => navigate(quickCourseTopicRoute(entry, courseBackReference))}
                   className="inline-flex items-center gap-2 rounded-xl bg-[#2D6A4F] px-4 py-2.5 text-sm font-black text-white hover:bg-[#1B4332]"
                 >
                   {progress.status === 'done' ? (

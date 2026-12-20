@@ -17,6 +17,8 @@ import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from
 import type { ExamQuestion } from '../types';
 import {
   INLINE_LINK_MAX_LENGTH,
+  RETRYABLE_STATUS,
+  apiBase,
   buildQuickQuizPack,
   buildShareHashUrl,
   createShortQuickQuizCode,
@@ -116,6 +118,37 @@ export function quickCourseUrl(
   return buildShareHashUrl(`/quick-course?p=${encodeURIComponent(encodeQuickCoursePack(pack))}`, href);
 }
 
+export function quickCourseCodeUrl(code: string, href: string = window.location.href): string {
+  return buildShareHashUrl(`/qc/${encodeURIComponent(code.trim())}`, href);
+}
+
+/**
+ * A short code prefixed this way, used as the "from" / back-reference value,
+ * is told apart from an inline encoded pack (which always starts with "z")
+ * so QuickQuiz's "back to course" link can rebuild either kind of course URL.
+ */
+const COURSE_CODE_BACK_PREFIX = 'c:';
+
+export function isShortCourseBackReference(value: string): boolean {
+  return value.startsWith(COURSE_CODE_BACK_PREFIX);
+}
+
+export function courseBackReferenceFromCode(code: string): string {
+  return `${COURSE_CODE_BACK_PREFIX}${code}`;
+}
+
+export function courseCodeFromBackReference(value: string): string {
+  return value.slice(COURSE_CODE_BACK_PREFIX.length);
+}
+
+/** Builds whichever course route a back-reference value points at. */
+export function quickCourseRouteFromBackReference(value: string): string {
+  if (isShortCourseBackReference(value)) {
+    return `/qc/${encodeURIComponent(courseCodeFromBackReference(value))}`;
+  }
+  return `/quick-course?p=${encodeURIComponent(value)}`;
+}
+
 /**
  * Where the "Start" button for one topic goes. Short-code topics reuse the
  * ordinary /q/:code route and offline ones the inline route, so the quiz page
@@ -125,6 +158,74 @@ export function quickCourseTopicRoute(entry: QuickCourseEntry, courseParam: stri
   const back = `from=${encodeURIComponent(courseParam)}`;
   if (entry.code) return `/q/${encodeURIComponent(entry.code)}?${back}`;
   return `/quick-quiz?p=${encodeURIComponent(entry.pack || '')}&${back}`;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export interface ShortQuickCourseCodeResult {
+  code: string | null;
+}
+
+/**
+ * Uploads the course pack itself (topic names, question counts and their own
+ * short codes — never any question content) so the course link can be a
+ * short code too, the same way each topic's quiz already is. A course with
+ * many topics used to still produce a link with one entry per topic baked
+ * in; this keeps it to a single short code no matter how many topics it has.
+ */
+export async function createShortQuickCourseCode(pack: QuickCoursePack): Promise<ShortQuickCourseCodeResult> {
+  const base = apiBase();
+  if (base === null || typeof fetch !== 'function') return { code: null };
+  const body = JSON.stringify({ pack });
+  const attempts = 3;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/api/v1/quick-courses`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+      if (response.ok) {
+        const payload = await response.json() as { code?: string };
+        return { code: payload.code || null };
+      }
+      if (!RETRYABLE_STATUS.has(response.status)) return { code: null };
+      if (attempt === attempts) return { code: null };
+    } catch {
+      if (attempt === attempts) return { code: null };
+    }
+    await delay(350 * attempt);
+  }
+  return { code: null };
+}
+
+export async function fetchQuickCoursePackByCode(code: string): Promise<QuickCoursePack> {
+  const base = apiBase();
+  if (base === null || typeof fetch !== 'function') {
+    throw new Error('Short course links need the online PharmaTRACK web app.');
+  }
+  const safeCode = code.trim();
+  const response = await fetch(`${base}/api/v1/quick-courses/${encodeURIComponent(safeCode)}`);
+  if (!response.ok) {
+    throw new Error(response.status === 404 ? 'This course link has expired or was not found.' : 'This course link could not be loaded.');
+  }
+  const payload = await response.json() as { pack?: unknown };
+  const pack = payload.pack;
+  if (!pack || typeof pack !== 'object') throw new Error('This course link could not be loaded.');
+  const candidate = pack as Partial<QuickCoursePack>;
+  if (!Array.isArray(candidate.entries) || !candidate.entries.length) {
+    throw new Error('This course link could not be loaded.');
+  }
+  return {
+    format: QUICK_COURSE_FORMAT,
+    version: 1,
+    title: candidate.title || 'Shared PharmaTRACK Course',
+    course: candidate.course,
+    timeLimitMinutes: normalizeMinutes(candidate.timeLimitMinutes),
+    entries: candidate.entries,
+  };
 }
 
 export interface QuickCourseShareProgress {
@@ -245,13 +346,20 @@ export async function createQuickCourseShare(
   };
 
   const href = options.href ?? window.location.href;
-  let url = quickCourseUrl(pack, href);
+
+  // The course pack itself (topic names, counts and their own short codes —
+  // never any question content) can be uploaded for a short code too, just
+  // like each topic's own quiz. That keeps the course link itself tiny
+  // (one code) instead of growing with every topic the course holds.
+  const { code: courseCode } = await createShortQuickCourseCode(pack);
+  let url = courseCode ? quickCourseCodeUrl(courseCode, href) : quickCourseUrl(pack, href);
 
   // However many topics fell back to an inline pack, the course link must
   // never fail outright on size: drop the heaviest inline entries (moving
   // them to "failed", not fatal) until it fits. Short-code entries are a
-  // handful of bytes each and are never dropped.
-  while (url.length > INLINE_LINK_MAX_LENGTH) {
+  // handful of bytes each and are never dropped. This only applies to the
+  // inline fallback link — a short course code is already tiny.
+  while (!courseCode && url.length > INLINE_LINK_MAX_LENGTH) {
     let heaviestIndex = -1;
     let heaviestLength = -1;
     pack.entries.forEach((entry, entryIndex) => {

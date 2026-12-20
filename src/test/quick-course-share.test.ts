@@ -147,7 +147,9 @@ describe('creating a course share', () => {
       { href: HREF },
     );
 
-    expect(bodies).toHaveLength(2);
+    // Two topic uploads plus one upload of the course pack itself, so the
+    // course link can be a short code too.
+    expect(bodies).toHaveLength(3);
     expect(result.offlineTopics).toEqual([]);
     expect(result.pack.entries.map((entry) => entry.code)).toEqual(['code1xxxxx', 'code2xxxxx']);
     expect(result.pack.entries.map((entry) => entry.name)).toEqual([
@@ -157,6 +159,7 @@ describe('creating a course share', () => {
     expect(result.pack.entries.map((entry) => entry.questionCount)).toEqual([3, 2]);
     // The questions travel to the server, never inside the link.
     expect(result.url).not.toContain('Autonomic drugs question 1');
+    expect(result.url).toContain('#/qc/code3xxxxx');
     expect(result.url.length).toBeLessThan(400);
   });
 
@@ -241,7 +244,9 @@ describe('creating a course share', () => {
       { href: HREF },
     );
 
-    expect(call).toBe(3);
+    // 2 failed attempts + 1 success for the topic, then 1 more call to
+    // upload the course pack itself for its own short code.
+    expect(call).toBe(4);
     expect(result.offlineTopics).toEqual([]);
     expect(result.failedTopics).toEqual([]);
     expect(result.pack.entries[0].code).toBe('retriedcode1');
@@ -383,19 +388,43 @@ describe('the two buttons stay different', () => {
   it('lets a student go back to the topic list from inside a topic', () => {
     const quiz = read('src/pages/QuickQuiz.tsx');
     expect(quiz).toContain("params.get('from')");
-    expect(quiz).toContain('/quick-course?p=');
+    // The actual route (short-code /qc/:code or inline /quick-course?p=) is
+    // built by quickCourseRouteFromBackReference, so either kind of course
+    // link works from inside a shared topic.
+    expect(quiz).toContain('quickCourseRouteFromBackReference(courseParam)');
     expect(quiz).toContain('quick-quiz-back-to-course');
     expect(quiz).toContain('Choose another topic');
     // Submitting reports the score back so the list can show it.
     expect(quiz).toContain('saveQuickCourseResult(courseEntryKey');
   });
 
+  it('builds the course back-route for both a short code and an inline pack', () => {
+    const page = read('src/utils/quickCourseShare.ts');
+    expect(page).toContain('export function quickCourseRouteFromBackReference');
+    expect(page).toContain("/qc/${encodeURIComponent(courseCodeFromBackReference(value))}");
+    expect(page).toContain('/quick-course?p=${encodeURIComponent(value)}');
+  });
+
   it('shows every topic with its own start control on the course page', () => {
     const page = read('src/pages/QuickCourse.tsx');
     expect(page).toContain('quick-course-topics');
-    expect(page).toContain('quickCourseTopicRoute(entry, courseParam)');
+    expect(page).toContain('quickCourseTopicRoute(entry, courseBackReference)');
     expect(page).toContain('Resit');
     expect(page).toContain('Resume');
     expect(page).toContain('topics done');
+  });
+
+  it('opens a short course link (/qc/:code) the same way a short quiz link opens', () => {
+    const app = read('src/App.tsx');
+    expect(app).toContain('<Route path="/qc/:code" element={<QuickCourse />} />');
+    const page = read('src/pages/QuickCourse.tsx');
+    expect(page).toContain('fetchQuickCoursePackByCode');
+    expect(page).toContain("useParams<{ code?: string }>()");
+  });
+
+  it('pins the "works best in the app" banner to the top instead of letting it scroll away', () => {
+    const page = read('src/pages/QuickCourse.tsx');
+    expect(page).toContain('sticky top-0 z-[400]');
+    expect(page).toContain('Works best in the PharmaTRACK app');
   });
 });

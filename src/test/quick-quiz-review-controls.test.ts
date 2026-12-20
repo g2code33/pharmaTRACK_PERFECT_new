@@ -49,3 +49,28 @@ describe('QuickQuiz — review screen answer detail toggle', () => {
     expect(source).toContain('(q.explanation || q.modelAnswer) && (');
   });
 });
+
+describe('QuickQuiz — "using PharmaTRACK in a browser" banner stays compact and fixed', () => {
+  it('pins the web-app banner to the top of the viewport instead of letting it scroll away', () => {
+    expect(source).toContain("sticky top-0 z-[400] shrink-0 bg-emerald-950");
+  });
+
+  it('shrinks the banner (smaller text/padding, no subtitle line) compared to the old roomy version', () => {
+    const bannerStart = source.indexOf('Using PharmaTRACK in a browser');
+    expect(bannerStart).toBeGreaterThan(-1);
+    const bannerSlice = source.slice(bannerStart - 400, bannerStart + 600);
+    expect(bannerSlice).not.toContain('Open the full app or install PharmaTRACK so your quiz history stays easy to revisit.');
+  });
+});
+
+describe('QuickQuiz — reviewing answers is available any time, not just once at submit', () => {
+  it('has a persistent header "Review" control, separate from the gated Finish button', () => {
+    expect(source).toContain('quick-quiz-review-open');
+    expect(source).toContain("onClick={() => setSubmitReviewOpen(true)}");
+  });
+
+  it('lets the review dialog be opened before the last question, with a safe way back instead of submitting early', () => {
+    expect(source).toContain("isOnLastQuestion ? 'Corrections' : 'Back to quiz'");
+    expect(source).toContain('Go to last question');
+  });
+});
