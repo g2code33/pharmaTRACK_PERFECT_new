@@ -484,6 +484,14 @@ const QuickQuiz: React.FC = () => {
     setSubmitReviewOpen(true);
   };
 
+  // Submitting always asks which review view to land on, instead of silently
+  // defaulting to "right answer only" — the student picks up front and the
+  // toggle on the results page can still change it any time afterwards.
+  const submitWithReviewChoice = (showAllOptions: boolean) => {
+    setReviewShowAllOptions(showAllOptions);
+    submitQuiz();
+  };
+
   const pauseQuickQuiz = () => {
     if (!packResult.packKey || !packResult.questions.length) return;
     const payload: PausedQuickQuizState = {
@@ -712,21 +720,24 @@ const QuickQuiz: React.FC = () => {
     </div>
   ) : null;
 
+  // A real `fixed` bar (not `sticky`) so it can never be scrolled away no
+  // matter what the surrounding page does, plus a matching-height spacer so
+  // it never overlaps the content right after it.
   const webAppCta = showWebAppCta ? (
     <>
     {appleHandoffSheet}
-    <div className="safe-area-x sticky top-0 z-[400] shrink-0 bg-emerald-950 px-3 py-1 text-white shadow-md">
-      <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-1.5">
-        <p className="text-[10px] font-black uppercase tracking-[0.14em] text-emerald-200">
+    <div className="safe-area-x fixed inset-x-0 top-0 z-[400] flex h-7 items-center bg-emerald-950 px-2.5 text-white shadow-md">
+      <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-1.5">
+        <p className="truncate text-[9px] font-black uppercase tracking-[0.1em] text-emerald-200">
           Using PharmaTRACK in a browser
         </p>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex shrink-0 gap-1">
           <button
             type="button"
             onClick={handleOpenInApp}
-            className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-900"
+            className="inline-flex items-center gap-1 rounded-full bg-white px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-emerald-900"
           >
-            <ExternalLink className="h-3 w-3" /> Open in app
+            <ExternalLink className="h-2.5 w-2.5" /> Open in app
           </button>
           <a
             href={APP_STORE_URL}
@@ -734,13 +745,14 @@ const QuickQuiz: React.FC = () => {
             rel="noreferrer"
             onClick={handleGetApp}
             title="Opens PharmaTRACK if it is already installed, otherwise the download page"
-            className="inline-flex items-center gap-1 rounded-full border border-white/30 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-white hover:bg-white/10"
+            className="inline-flex items-center gap-1 rounded-full border border-white/30 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white hover:bg-white/10"
           >
-            <Download className="h-3 w-3" /> Get app
+            <Download className="h-2.5 w-2.5" /> Get app
           </a>
         </div>
       </div>
     </div>
+    <div className="h-7 shrink-0" aria-hidden="true" />
     </>
   ) : null;
 
@@ -1360,23 +1372,46 @@ const QuickQuiz: React.FC = () => {
                     })}
                   </div>
                 </div>
-                <div className="sticky bottom-0 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 border-t border-slate-100 bg-white p-3 safe-area-bottom">
-                  <button
-                    type="button"
-                    onClick={() => setSubmitReviewOpen(false)}
-                    className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-700 hover:bg-slate-50"
-                  >
-                    {isOnLastQuestion ? 'Corrections' : 'Back to quiz'}
-                  </button>
-                  {isOnLastQuestion ? (
+                {isOnLastQuestion ? (
+                  <div className="sticky bottom-0 grid gap-2 border-t border-slate-100 bg-white p-3 safe-area-bottom">
+                    <p className="text-center text-[11px] font-black uppercase tracking-wide text-slate-500">
+                      Choose how to review your answers after submitting
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        data-testid="quick-quiz-submit-review-only"
+                        onClick={() => submitWithReviewChoice(false)}
+                        className="rounded-2xl bg-[#2D6A4F] px-3 py-3 text-xs font-black text-white hover:bg-[#1B4332] sm:text-sm"
+                      >
+                        Submit · Right answer only
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="quick-quiz-submit-all-options"
+                        onClick={() => submitWithReviewChoice(true)}
+                        className="rounded-2xl bg-indigo-700 px-3 py-3 text-xs font-black text-white hover:bg-indigo-800 sm:text-sm"
+                      >
+                        Submit · All options + answer
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      onClick={submitQuiz}
-                      className="rounded-2xl bg-[#2D6A4F] px-4 py-3 text-sm font-black text-white hover:bg-[#1B4332]"
+                      onClick={() => setSubmitReviewOpen(false)}
+                      className="rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-black text-slate-700 hover:bg-slate-50"
                     >
-                      Submit quiz
+                      Corrections
                     </button>
-                  ) : (
+                  </div>
+                ) : (
+                  <div className="sticky bottom-0 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 border-t border-slate-100 bg-white p-3 safe-area-bottom">
+                    <button
+                      type="button"
+                      onClick={() => setSubmitReviewOpen(false)}
+                      className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-700 hover:bg-slate-50"
+                    >
+                      Back to quiz
+                    </button>
                     <button
                       type="button"
                       onClick={() => { setSubmitReviewOpen(false); goToQuestion(packResult.questions.length - 1); }}
@@ -1384,8 +1419,8 @@ const QuickQuiz: React.FC = () => {
                     >
                       Go to last question
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -51,8 +51,12 @@ describe('QuickQuiz — review screen answer detail toggle', () => {
 });
 
 describe('QuickQuiz — "using PharmaTRACK in a browser" banner stays compact and fixed', () => {
-  it('pins the web-app banner to the top of the viewport instead of letting it scroll away', () => {
-    expect(source).toContain("sticky top-0 z-[400] shrink-0 bg-emerald-950");
+  it('pins the web-app banner to the top of the viewport with position:fixed, so it can never scroll away', () => {
+    // `fixed`, not `sticky` — fixed is immune to any ancestor's scroll
+    // container, so the banner genuinely never moves no matter what.
+    expect(source).toContain('fixed inset-x-0 top-0 z-[400] flex h-7 items-center bg-emerald-950');
+    // A matching-height spacer keeps the fixed bar from covering the content under it.
+    expect(source).toContain('<div className="h-7 shrink-0" aria-hidden="true" />');
   });
 
   it('shrinks the banner (smaller text/padding, no subtitle line) compared to the old roomy version', () => {
@@ -70,7 +74,23 @@ describe('QuickQuiz — reviewing answers is available any time, not just once a
   });
 
   it('lets the review dialog be opened before the last question, with a safe way back instead of submitting early', () => {
-    expect(source).toContain("isOnLastQuestion ? 'Corrections' : 'Back to quiz'");
+    expect(source).toContain('Back to quiz');
     expect(source).toContain('Go to last question');
+  });
+});
+
+describe('QuickQuiz — submitting asks which review view to land on', () => {
+  it('offers both review views at the moment of submission instead of defaulting silently', () => {
+    expect(source).toContain('const submitWithReviewChoice = (showAllOptions: boolean)');
+    expect(source).toContain('setReviewShowAllOptions(showAllOptions)');
+    expect(source).toContain('quick-quiz-submit-review-only');
+    expect(source).toContain('quick-quiz-submit-all-options');
+    expect(source).toContain('Submit · Right answer only');
+    expect(source).toContain('Submit · All options + answer');
+  });
+
+  it('wires each submit choice to the matching review mode', () => {
+    expect(source).toContain('onClick={() => submitWithReviewChoice(false)}');
+    expect(source).toContain('onClick={() => submitWithReviewChoice(true)}');
   });
 });

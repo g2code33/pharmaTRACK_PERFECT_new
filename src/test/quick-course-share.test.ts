@@ -422,9 +422,13 @@ describe('the two buttons stay different', () => {
     expect(page).toContain("useParams<{ code?: string }>()");
   });
 
-  it('pins the "works best in the app" banner to the top instead of letting it scroll away', () => {
+  it('pins the "works best in the app" banner to the top with position:fixed, so it can never scroll away', () => {
     const page = read('src/pages/QuickCourse.tsx');
-    expect(page).toContain('sticky top-0 z-[400]');
+    // `fixed`, not `sticky` — fixed is immune to any ancestor's scroll
+    // container, so the banner genuinely never moves no matter what.
+    expect(page).toContain('fixed inset-x-0 top-0 z-[400]');
     expect(page).toContain('Works best in the PharmaTRACK app');
+    // A matching-height spacer keeps the fixed bar from covering the header.
+    expect(page).toContain('<div className="h-7" aria-hidden="true" />');
   });
 });
