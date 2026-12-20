@@ -147,6 +147,8 @@ const QuickQuiz: React.FC = () => {
   const [linkCopied, setLinkCopied] = useState(false);
   const [localName, setLocalName] = useState('');
   const [savedHistoryId, setSavedHistoryId] = useState<string | null>(null);
+  /** Review screen toggle: just the correct answer text, or every option with the right one marked. */
+  const [reviewShowAllOptions, setReviewShowAllOptions] = useState(false);
   const savedHistoryRef = useRef<string | null>(null);
   const questionScrollRef = useRef<HTMLDivElement | null>(null);
   const autoOpenAttemptRef = useRef('');
@@ -303,6 +305,14 @@ const QuickQuiz: React.FC = () => {
 
   const saveAnswer = (id: string, answer: string) =>
     setAnswers((prev) => ({ ...prev, [id]: answer }));
+  /** Lets a student undo a pick entirely, back to "unanswered" rather than stuck on a choice. */
+  const clearAnswer = (id: string) =>
+    setAnswers((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
   /** Student-only "come back to this" bookmark — never affects grading. */
   const toggleFlag = (id: string) =>
     setFlagged((prev) => {
@@ -916,10 +926,38 @@ const QuickQuiz: React.FC = () => {
             </div>
           </div>
 
+          <div className="flex items-center justify-end gap-2">
+            <span className="text-xs font-black uppercase tracking-wide text-slate-500">Review view</span>
+            <div className="inline-flex rounded-2xl bg-slate-200 p-1" role="group" aria-label="Review answer detail">
+              <button
+                type="button"
+                onClick={() => setReviewShowAllOptions(false)}
+                aria-pressed={!reviewShowAllOptions}
+                className={`rounded-xl px-3 py-1.5 text-xs font-black transition-colors ${
+                  !reviewShowAllOptions ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Right answer only
+              </button>
+              <button
+                type="button"
+                onClick={() => setReviewShowAllOptions(true)}
+                aria-pressed={reviewShowAllOptions}
+                className={`rounded-xl px-3 py-1.5 text-xs font-black transition-colors ${
+                  reviewShowAllOptions ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                All options + right answer
+              </button>
+            </div>
+          </div>
+
           <div className="rounded-3xl bg-white shadow-sm border border-slate-200 overflow-hidden">
             {packResult.questions.map((q, idx) => {
               const answered = Boolean((answers[q.id] || '').trim());
               const correct = answered && gradeAnswer(q, answers[q.id] || '');
+              const showOptionBreakdown = reviewShowAllOptions && q.questionType === 'mcq' && (q.options?.length || 0) > 0;
+              const pickedIndex = answered ? Number(answers[q.id]) : NaN;
               return (
                 <div key={q.id} className="p-4 border-b last:border-0">
                   <div className="flex items-start gap-3">
@@ -954,10 +992,38 @@ const QuickQuiz: React.FC = () => {
                       <p className="mt-1 text-sm text-slate-600">
                         <strong>Your answer:</strong> {answerLabel(q, answers[q.id] || '')}
                       </p>
-                      {!correct && (
-                        <p className="mt-1 text-sm text-green-700">
-                          <strong>Correct:</strong> {correctLabel(q)}
-                        </p>
+                      {showOptionBreakdown ? (
+                        <div className="mt-2 grid gap-1.5">
+                          {q.options!.map((opt, optIdx) => {
+                            const isCorrectOption = optIdx === q.correctOption;
+                            const isPicked = Number.isInteger(pickedIndex) && pickedIndex === optIdx;
+                            return (
+                              <div
+                                key={optIdx}
+                                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm ${
+                                  isCorrectOption
+                                    ? 'border-green-300 bg-green-50 text-green-900'
+                                    : isPicked
+                                      ? 'border-red-300 bg-red-50 text-red-900'
+                                      : 'border-slate-200 bg-white text-slate-700'
+                                }`}
+                              >
+                                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-black text-slate-600">
+                                  {String.fromCharCode(65 + optIdx)}
+                                </span>
+                                <span className="min-w-0 flex-1 leading-snug">{opt}</span>
+                                {isCorrectOption && <Check className="h-4 w-4 shrink-0 text-green-700" />}
+                                {isPicked && !isCorrectOption && <X className="h-4 w-4 shrink-0 text-red-700" />}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        !correct && (
+                          <p className="mt-1 text-sm text-green-700">
+                            <strong>Correct:</strong> {correctLabel(q)}
+                          </p>
+                        )
                       )}
                       {(q.explanation || q.modelAnswer) && (
                         <p className="mt-2 rounded-xl bg-blue-50 p-3 text-sm text-slate-700">
@@ -1197,6 +1263,16 @@ const QuickQuiz: React.FC = () => {
                         placeholder="Type your answer…"
                         className="mt-3 min-h-[7rem] w-full rounded-xl border border-slate-300 p-3 text-sm outline-none focus:ring-4 focus:ring-[#2D6A4F]/15"
                       />
+                    )}
+                    {answered && (
+                      <button
+                        type="button"
+                        onClick={() => clearAnswer(question.id)}
+                        className="mt-2 inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-black text-slate-600 transition-colors hover:bg-rose-100 hover:text-rose-700"
+                        title="Unchoose this answer and leave the question unanswered"
+                      >
+                        <X className="h-3.5 w-3.5" /> Clear answer
+                      </button>
                     )}
                   </article>
                 );

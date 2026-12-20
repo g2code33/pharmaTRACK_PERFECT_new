@@ -316,6 +316,7 @@ const cleanText = (value: string | undefined): string | undefined => {
 const MAX_QUESTION_TEXT = 1900;
 const MAX_ANSWER_TEXT = 1400;
 const MAX_OPTION_TEXT = 650;
+const MAX_EXPLANATION_TEXT = 2900;
 const MAX_OPTIONS = 8;
 const MIN_OPTIONS = 2;
 const MAX_TITLE = 130;
@@ -368,10 +369,21 @@ function toShortCodeQuestion(q: SharedQuestion): SharedQuestion | null {
 
   // The Worker requires every mcq question to resolve a correct option OR a
   // correct-answer string, and every short_answer/essay question to have a
-  // correct-answer string (explanation folds into it above). A question
-  // with none of those can never be made to pass — drop it rather than let
-  // it reject the whole topic.
+  // correct-answer string (an explanation with no other answer source
+  // already counts as `answer` via fallbackAnswer above). A question with
+  // none of those can never be made to pass — drop it rather than let it
+  // reject the whole topic.
   if (type === 'mcq' ? correctOption === undefined && !answer : !answer) return null;
+
+  // The explanation shown during review is a distinct field from the correct
+  // answer — it must travel through untouched (just capped/truncated) even
+  // when a correct answer/option was already resolved above. A prior version
+  // of this function only ever read q.explanation as a last-resort fallback
+  // for `answer` and never put it on the returned question at all, so a
+  // shared quiz/course silently lost every explanation that had been
+  // provided alongside an explicit correct answer in the source JSON.
+  const explanationText = cleanText(q.explanation);
+  const explanation = explanationText ? truncate(explanationText, MAX_EXPLANATION_TEXT) : undefined;
 
   return {
     questionText,
@@ -380,6 +392,7 @@ function toShortCodeQuestion(q: SharedQuestion): SharedQuestion | null {
     options,
     correctOption,
     correctAnswer: answer ? truncate(answer, MAX_ANSWER_TEXT) : undefined,
+    explanation,
   };
 }
 

@@ -105,6 +105,38 @@ describe('quick quiz sharing', () => {
     expect(source).not.toContain('navigator.share');
   });
 
+  it('keeps the explanation exactly as provided, even when a correct answer is also set', async () => {
+    vi.stubEnv('VITE_CLOUDFLARE_API_BASE_URL', 'https://api.example.test');
+    const originalFetch = globalThis.fetch;
+    let posted: any;
+    globalThis.fetch = (async (_input, init) => {
+      posted = JSON.parse(String(init?.body || '{}'));
+      return new Response(JSON.stringify({ code: 'short0' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    try {
+      const withExplanation = question('explained');
+      withExplanation.explanation = 'This is the detailed rationale from the source JSON, kept verbatim.';
+      const pack = buildQuickQuizPack([withExplanation], { title: 'Explained quiz' })!;
+      const result = await createShortQuickQuizCode(pack);
+
+      expect(result.code).toBe('short0');
+      const sent = posted.pack.questions[0];
+      // The explanation must travel through untouched — a prior regression
+      // only ever read it as a last-resort fallback for the correct answer
+      // and never put it on the outgoing question at all, so a shared
+      // quiz/course silently lost every explanation provided in the source
+      // JSON whenever a correct answer was already set too.
+      expect(sent.explanation).toBe('This is the detailed rationale from the source JSON, kept verbatim.');
+      expect(sent.correctAnswer).toBe('Answer B');
+    } finally {
+      globalThis.fetch = originalFetch;
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('shortens oversized fields instead of letting the server reject the whole upload', async () => {
     vi.stubEnv('VITE_CLOUDFLARE_API_BASE_URL', 'https://api.example.test');
     const originalFetch = globalThis.fetch;
