@@ -14,6 +14,7 @@ import {
   Flag,
   Home,
   Layers,
+  ListChecks,
   Loader2,
   MinusCircle,
   Pause,
@@ -34,6 +35,7 @@ import {
   type QuickQuizPack,
 } from '../utils/quickQuizShare';
 import { useQuickQuizShare } from '../components/QuickQuizShareDialog';
+import { quickCourseRouteFromBackReference } from '../utils/quickCourseShare';
 import NativeTitleBar from '../components/NativeTitleBar';
 import { useQuizAutosave } from '../hooks/useQuizAutosave';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -156,9 +158,7 @@ const QuickQuiz: React.FC = () => {
   // Set when this quiz was opened from a shared course, so the student can go
   // straight back to the topic list and pick the next one.
   const courseParam = params.get('from') || '';
-  const courseRoute = courseParam
-    ? `/quick-course?p=${encodeURIComponent(courseParam)}`
-    : '';
+  const courseRoute = courseParam ? quickCourseRouteFromBackReference(courseParam) : '';
   const courseEntryKey = useMemo(
     () =>
       courseParam
@@ -715,23 +715,18 @@ const QuickQuiz: React.FC = () => {
   const webAppCta = showWebAppCta ? (
     <>
     {appleHandoffSheet}
-    <div className="safe-area-x shrink-0 bg-emerald-950 px-3 py-1.5 text-white shadow-lg">
-      <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="text-[11px] font-black uppercase tracking-[0.18em] text-emerald-200">
-            Using PharmaTRACK in a browser
-          </p>
-          <p className="hidden text-xs text-white/85 sm:block">
-            Open the full app or install PharmaTRACK so your quiz history stays easy to revisit.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+    <div className="safe-area-x sticky top-0 z-[400] shrink-0 bg-emerald-950 px-3 py-1 text-white shadow-md">
+      <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-1.5">
+        <p className="text-[10px] font-black uppercase tracking-[0.14em] text-emerald-200">
+          Using PharmaTRACK in a browser
+        </p>
+        <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
             onClick={handleOpenInApp}
-            className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-2 text-xs font-black uppercase tracking-wider text-emerald-900"
+            className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-900"
           >
-            <ExternalLink className="h-4 w-4" /> Open in app
+            <ExternalLink className="h-3 w-3" /> Open in app
           </button>
           <a
             href={APP_STORE_URL}
@@ -739,9 +734,9 @@ const QuickQuiz: React.FC = () => {
             rel="noreferrer"
             onClick={handleGetApp}
             title="Opens PharmaTRACK if it is already installed, otherwise the download page"
-            className="inline-flex items-center gap-2 rounded-full border border-white/30 px-3 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-white/10"
+            className="inline-flex items-center gap-1 rounded-full border border-white/30 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-white hover:bg-white/10"
           >
-            <Download className="h-4 w-4" /> Get app
+            <Download className="h-3 w-3" /> Get app
           </a>
         </div>
       </div>
@@ -1107,6 +1102,16 @@ const QuickQuiz: React.FC = () => {
             </div>
             <button
               type="button"
+              onClick={() => setSubmitReviewOpen(true)}
+              data-testid="quick-quiz-review-open"
+              title="Review your answers so far — reopen any time"
+              className="flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl bg-white/10 px-2 text-[11px] font-black uppercase text-white hover:bg-white/15 sm:h-10 sm:px-3"
+            >
+              <ListChecks className="h-4 w-4" />
+              <span className="hidden sm:inline">Review</span>
+            </button>
+            <button
+              type="button"
               onClick={pauseQuickQuiz}
               className="flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl bg-amber-400 px-2 text-[11px] font-black uppercase text-amber-950 hover:bg-amber-300 sm:h-10 sm:px-3"
             >
@@ -1314,11 +1319,16 @@ const QuickQuiz: React.FC = () => {
             <div className="fixed inset-0 z-[260] flex items-end justify-center bg-slate-950/55 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="Review quick quiz before submission">
               <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
                 <div className="border-b border-slate-100 p-4">
-                  <p className="text-[11px] font-black uppercase tracking-[0.2em] text-emerald-700">Final review</p>
+                  <p className="text-[11px] font-black uppercase tracking-[0.2em] text-emerald-700">
+                    {isOnLastQuestion ? 'Final review' : 'Review your answers'}
+                  </p>
                   <h2 className="mt-1 text-xl font-black text-slate-900">Check answered and unanswered questions</h2>
                   <p className="mt-1 text-sm text-slate-600">
                     {answeredCount} answered · {unansweredCount} unanswered
-                    {flagged.size ? ` · ${flagged.size} flagged` : ''}. Use Corrections to go back before submitting.
+                    {flagged.size ? ` · ${flagged.size} flagged` : ''}.
+                    {isOnLastQuestion
+                      ? ' Use Corrections to go back before submitting.'
+                      : ' Tap any question to jump straight to it. This review is available any time.'}
                   </p>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -1356,15 +1366,25 @@ const QuickQuiz: React.FC = () => {
                     onClick={() => setSubmitReviewOpen(false)}
                     className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-700 hover:bg-slate-50"
                   >
-                    Corrections
+                    {isOnLastQuestion ? 'Corrections' : 'Back to quiz'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={submitQuiz}
-                    className="rounded-2xl bg-[#2D6A4F] px-4 py-3 text-sm font-black text-white hover:bg-[#1B4332]"
-                  >
-                    Submit quiz
-                  </button>
+                  {isOnLastQuestion ? (
+                    <button
+                      type="button"
+                      onClick={submitQuiz}
+                      className="rounded-2xl bg-[#2D6A4F] px-4 py-3 text-sm font-black text-white hover:bg-[#1B4332]"
+                    >
+                      Submit quiz
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => { setSubmitReviewOpen(false); goToQuestion(packResult.questions.length - 1); }}
+                      className="rounded-2xl bg-[#2D6A4F] px-4 py-3 text-sm font-black text-white hover:bg-[#1B4332]"
+                    >
+                      Go to last question
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

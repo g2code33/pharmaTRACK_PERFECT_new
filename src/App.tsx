@@ -316,6 +316,7 @@ const App = () => {
                   <Route path="/quick-quiz" element={<QuickQuiz />} />
                   <Route path="/q/:code" element={<QuickQuiz />} />
                   <Route path="/quick-course" element={<QuickCourse />} />
+                  <Route path="/qc/:code" element={<QuickCourse />} />
                   <Route path="/app-link" element={<AppLinkRedirect />} />
                   <Route path="/login" element={<Login />} />
                   <Route path="/reset-password" element={<ResetPassword />} />
@@ -326,6 +327,7 @@ const App = () => {
                   <Route path="/quick-quiz" element={<QuickQuiz />} />
                   <Route path="/q/:code" element={<QuickQuiz />} />
                   <Route path="/quick-course" element={<QuickCourse />} />
+                  <Route path="/qc/:code" element={<QuickCourse />} />
                   <Route path="/app-link" element={<AppLinkRedirect />} />
                   <Route path="/examination/secure/:attemptId" element={<SecureExamination />} />
                   <Route

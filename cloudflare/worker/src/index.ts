@@ -9,6 +9,11 @@ const MAX_METADATA_BODY = 16 * 1024;
 // exceeded the old limits.
 const MAX_QUICK_QUIZ_BODY = 8 * 1024 * 1024;
 const MAX_QUICK_QUIZ_QUESTIONS = 5000;
+// A course link only ever carries topic names, question counts and each
+// topic's own short code (or, rarely, a small inline fallback pack) — never
+// question content — so this is far smaller than a quiz body.
+const MAX_QUICK_COURSE_BODY = 512 * 1024;
+const MAX_QUICK_COURSE_ENTRIES = 300;
 const MAX_MULTIPART_PART_BYTES = 100 * 1024 * 1024;
 const QUICK_QUIZ_CODE = /^[A-Za-z0-9_-]{8,32}$/;
 const QUICK_QUIZ_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -610,6 +615,101 @@ async function getPublicQuickQuiz(request: Request, env: Env, code: string): Pro
   return new Response(request.method === 'HEAD' ? null : object.body, { status: 200, headers });
 }
 
+function quickCourseKey(code: string): string {
+  if (!QUICK_QUIZ_CODE.test(code)) throw new HttpError(400, 'The course code is invalid.', 'invalid_course_code');
+  return `quick-courses/${code}.json`;
+}
+
+/**
+ * A course link never carries question content — each topic is its own
+ * short-coded quiz (or, rarely, a small inline fallback pack). This mirrors
+ * sanitizedQuickQuizPayload's approach (trust nothing from the client) but
+ * for the much smaller course-level shape: title, course meta, time limit
+ * and the list of topic references.
+ */
+function cleanCourseEntry(value: unknown, index: number): { name: string; questionCount: number; code?: string; pack?: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new HttpError(400, `Topic ${index + 1} is invalid.`, 'invalid_course_pack');
+  }
+  const entry = value as Record<string, unknown>;
+  const name = cleanQuizText(entry.name, `Topic ${index + 1} name`, 160)!;
+  const questionCount = Number.isInteger(entry.questionCount) && (entry.questionCount as number) >= 0
+    ? entry.questionCount as number
+    : 0;
+  const code = typeof entry.code === 'string' && QUICK_QUIZ_CODE.test(entry.code) ? entry.code : undefined;
+  const pack = typeof entry.pack === 'string' && entry.pack.length > 0 && entry.pack.length <= MAX_QUICK_COURSE_BODY
+    ? entry.pack
+    : undefined;
+  if (!code && !pack) throw new HttpError(400, `Topic ${index + 1} needs a code or an offline pack.`, 'invalid_course_pack');
+  return { name, questionCount, code, pack };
+}
+
+function sanitizedQuickCoursePayload(input: unknown): string {
+  const root = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : undefined;
+  const pack = root?.pack && typeof root.pack === 'object' && !Array.isArray(root.pack) ? root.pack as Record<string, unknown> : undefined;
+  if (!pack) throw new HttpError(400, 'A course pack is required.', 'invalid_course_pack');
+  const entries = Array.isArray(pack.entries) ? pack.entries : [];
+  if (!entries.length) throw new HttpError(400, 'At least one topic is required.', 'invalid_course_pack');
+  if (entries.length > MAX_QUICK_COURSE_ENTRIES) {
+    throw new HttpError(413, `A course can contain at most ${MAX_QUICK_COURSE_ENTRIES} topics.`, 'course_pack_too_large');
+  }
+
+  const sanitized = {
+    pack: {
+      format: 'pharmatrack-quick-course',
+      version: 1,
+      title: cleanQuizText(pack.title, 'course title', 140, false) || 'Shared PharmaTRACK Course',
+      course: cleanQuizMeta(pack.course),
+      timeLimitMinutes: cleanQuizTimeLimit(pack.timeLimitMinutes),
+      entries: entries.map((entry, index) => cleanCourseEntry(entry, index)),
+    },
+  };
+  const text = JSON.stringify(sanitized);
+  if (new TextEncoder().encode(text).byteLength > MAX_QUICK_COURSE_BODY) {
+    throw new HttpError(413, 'This course is too large to share as a short link.', 'course_pack_too_large');
+  }
+  return text;
+}
+
+async function readQuickCoursePayload(request: Request): Promise<string> {
+  const length = requestLength(request);
+  if (length !== null && length > MAX_QUICK_COURSE_BODY) throw new HttpError(413, 'This course is too large to share as a short link.', 'course_pack_too_large');
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > MAX_QUICK_COURSE_BODY) throw new HttpError(413, 'This course is too large to share as a short link.', 'course_pack_too_large');
+  try {
+    return sanitizedQuickCoursePayload(JSON.parse(text) as unknown);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(400, 'A valid course JSON pack is required.', 'invalid_json');
+  }
+}
+
+async function createPublicQuickCourse(request: Request, env: Env): Promise<Response> {
+  await enforceAnonymousRateLimit(request, env, 'quick-course-create');
+  const payload = await readQuickCoursePayload(request);
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const code = randomQuickQuizCode();
+    const key = quickCourseKey(code);
+    if (await env.R2_OBJECTS.get(key)) continue;
+    await env.R2_OBJECTS.put(key, payload, {
+      httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: 'public, max-age=31536000, immutable' },
+      customMetadata: { kind: 'quick-course', createdAt: new Date().toISOString() },
+    });
+    return json(request, env, { code }, 201, { 'Cache-Control': 'no-store' });
+  }
+  throw new HttpError(503, 'Could not allocate a course code. Try again.', 'code_collision');
+}
+
+async function getPublicQuickCourse(request: Request, env: Env, code: string): Promise<Response> {
+  const object = await env.R2_OBJECTS.get(quickCourseKey(code));
+  if (!object) throw new HttpError(404, 'Course not found.', 'not_found');
+  const headers = corsHeaders(request, env);
+  object.writeHttpMetadata(headers);
+  headers.set('Content-Type', 'application/json; charset=utf-8');
+  headers.set('Cache-Control', 'public, max-age=300');
+  return new Response(request.method === 'HEAD' ? null : object.body, { status: 200, headers });
+}
+
 function multipartPolicy(input: Record<string, unknown>): { name: string; type: string; policy: AssetPolicy; size: number; sha256: string | null } {
   const name = safeFileName(typeof input.name === 'string' ? input.name : null);
   const type = typeof input.contentType === 'string' ? input.contentType.toLowerCase() : '';
@@ -713,6 +813,10 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (path === `${API_PREFIX}/quick-quizzes` && request.method === 'POST') return createPublicQuickQuiz(request, env);
   const quickQuizMatch = path.match(new RegExp(`^${API_PREFIX}/quick-quizzes/([A-Za-z0-9_-]{8,32})$`));
   if (quickQuizMatch && (request.method === 'GET' || request.method === 'HEAD')) return getPublicQuickQuiz(request, env, quickQuizMatch[1]);
+
+  if (path === `${API_PREFIX}/quick-courses` && request.method === 'POST') return createPublicQuickCourse(request, env);
+  const quickCourseMatch = path.match(new RegExp(`^${API_PREFIX}/quick-courses/([A-Za-z0-9_-]{8,32})$`));
+  if (quickCourseMatch && (request.method === 'GET' || request.method === 'HEAD')) return getPublicQuickCourse(request, env, quickCourseMatch[1]);
 
   const identity = await authenticate(request, env);
   await enforceRateLimit(request, env, identity);

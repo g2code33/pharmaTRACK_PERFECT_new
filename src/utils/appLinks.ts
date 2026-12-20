@@ -17,7 +17,7 @@ const PENDING_QUICK_QUIZ_TTL_MS = 30 * 60 * 1000;
 
 // A shared course link is handled exactly like a shared quiz link: it opens
 // the installed app first and only falls back to the web.
-const QUICK_QUIZ_ROUTE_PREFIXES = ['/quick-quiz', '/q/', '/quick-course'];
+const QUICK_QUIZ_ROUTE_PREFIXES = ['/quick-quiz', '/q/', '/quick-course', '/qc/'];
 
 const normalizeRoute = (route: string): string => {
   const trimmed = route.trim();
@@ -158,6 +158,11 @@ export const appDeepLinkForRoute = (route: string): string => {
     return `${PHARMATRACK_PROTOCOL}://q${codePath}${query}`;
   }
 
+  if (pathPart.startsWith('/qc/')) {
+    const codePath = pathPart.slice('/qc'.length);
+    return `${PHARMATRACK_PROTOCOL}://qc${codePath}${query}`;
+  }
+
   return `${PHARMATRACK_PROTOCOL}://open?route=${safeEncodeParam(normalized)}`;
 };
 
@@ -201,6 +206,7 @@ export const routeFromPharmaTrackDeepLink = (value: string): string | null => {
 
       if (host === 'quick-quiz') return `/quick-quiz${query}`;
       if (host === 'q') return normalizeRoute(`/q${url.pathname}${query}`);
+      if (host === 'qc') return normalizeRoute(`/qc${url.pathname}${query}`);
       if (host === 'open') return normalizeRoute(url.searchParams.get('route') || '/');
 
       const pathRoute = normalizeRoute(`${url.pathname}${query}`);

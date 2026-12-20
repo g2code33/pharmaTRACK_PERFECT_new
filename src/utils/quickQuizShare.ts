@@ -265,7 +265,7 @@ export function decodeQuickQuizPack(encoded: string): QuickQuizPack {
   return normalizeQuickQuizPack(JSON.parse(base64UrlDecode(value)));
 }
 
-function apiBase(): string | null {
+export function apiBase(): string | null {
   const configured = (import.meta.env.VITE_CLOUDFLARE_API_BASE_URL || '').replace(/\/$/, '');
   if (configured) return configured;
   // The desktop app (tauri://localhost) and the Android APK (app asset origin)
@@ -416,7 +416,7 @@ function toShortCodePack(pack: QuickQuizPack): QuickQuizPack {
 /** Transient failures worth a retry: request-timeout-ish, rate limiting, and
  * server errors. Anything else (400, 413, …) means the pack itself was
  * rejected and retrying it would only fail the same way again. */
-const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+export const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
