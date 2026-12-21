@@ -177,36 +177,42 @@ const QuickCourse: React.FC = () => {
     <div className="min-h-[100dvh] bg-slate-50">
       <NativeTitleBar sticky />
       <div className="app-page-main mx-auto w-full max-w-4xl space-y-4 p-4 pb-16 sm:space-y-6 sm:p-8">
-      {/* Web visitors get the app first; a packaged app is already the app. */}
+      {/* Web visitors get the app first; a packaged app is already the app.
+          A real `fixed` bar (not `sticky`) so it can never be scrolled away,
+          plus a matching-height spacer right after it so it never overlaps
+          the header below. */}
       {!runtime.nativeHost && !runtime.isPWA ? (
-        <div className="sticky top-0 z-[400] -mx-4 flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-4 py-1.5 shadow-sm sm:-mx-8 sm:px-8">
-          <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">
-            Works best in the PharmaTRACK app
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                void openInstalledAppOrStore(
-                  routeCode
-                    ? `/qc/${encodeURIComponent(routeCode)}`
-                    : `/quick-course?p=${encodeURIComponent(courseParam)}`,
-                )
-              }
-              className="inline-flex items-center gap-1 rounded-xl bg-[#2D6A4F] px-2 py-1 text-[10px] font-black text-white hover:bg-[#1B4332]"
-            >
-              <ExternalLink className="h-3 w-3" /> Open in app
-            </button>
-            <a
-              href={APP_STORE_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1 text-[10px] font-black text-slate-700 hover:bg-slate-50"
-            >
-              <Download className="h-3 w-3" /> Get app
-            </a>
+        <>
+          <div className="fixed inset-x-0 top-0 z-[400] flex h-7 items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-3 shadow-sm sm:px-6">
+            <p className="truncate text-[9px] font-black uppercase tracking-wider text-slate-500">
+              Works best in the PharmaTRACK app
+            </p>
+            <div className="flex shrink-0 gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  void openInstalledAppOrStore(
+                    routeCode
+                      ? `/qc/${encodeURIComponent(routeCode)}`
+                      : `/quick-course?p=${encodeURIComponent(courseParam)}`,
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-xl bg-[#2D6A4F] px-1.5 py-0.5 text-[9px] font-black text-white hover:bg-[#1B4332]"
+              >
+                <ExternalLink className="h-2.5 w-2.5" /> Open in app
+              </button>
+              <a
+                href={APP_STORE_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-1.5 py-0.5 text-[9px] font-black text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-2.5 w-2.5" /> Get app
+              </a>
+            </div>
           </div>
-        </div>
+          <div className="h-7" aria-hidden="true" />
+        </>
       ) : null}
 
       <header className="relative overflow-hidden rounded-[1.5rem] bg-gradient-to-r from-indigo-900 via-purple-800 to-fuchsia-800 p-5 text-white shadow-2xl sm:rounded-[2rem] sm:p-8">

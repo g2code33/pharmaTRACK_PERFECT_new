@@ -55,7 +55,9 @@ describe('quick quiz responsive layout', () => {
     expect(quickQuiz).toContain('Check answered and unanswered questions');
     expect(quickQuiz).toContain('Unanswered — tap to correct');
     expect(quickQuiz).toContain('Corrections');
-    expect(quickQuiz).toContain('Submit quiz');
+    // Submitting asks which review view to land on instead of one generic button.
+    expect(quickQuiz).toContain('Submit · Right answer only');
+    expect(quickQuiz).toContain('Submit · All options + answer');
   });
 
   it('can pause a shared quiz and continue it after leaving the page', () => {
